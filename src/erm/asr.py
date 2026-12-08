@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from .ffmpeg_ops import extract_audio_wav
 from .models import Word
 
 
@@ -50,16 +52,35 @@ def transcribe(
     """
     from faster_whisper import WhisperModel  # heavy; lazy
 
+    audio = str(path)
+
     def _run(resolved_device: str) -> tuple[list[Word], float]:
+        nonlocal audio
         model = WhisperModel(
             model_name, device=resolved_device, compute_type=compute_type
         )
-        segments, info = model.transcribe(
-            str(path),
+        options = dict(
             word_timestamps=True,
             initial_prompt=VERBATIM_PROMPT if verbatim else None,
             condition_on_previous_text=False,  # otherwise the prompt gets diluted
         )
+        try:
+            segments, info = model.transcribe(audio, **options)
+        except TypeError as exc:
+            if (
+                not isinstance(audio, str)
+                or "unexpected keyword argument 'metadata_errors'" not in str(exc)
+            ):
+                raise
+            # PyAV versions without metadata_errors cannot decode paths passed
+            # by faster-whisper. A waveform bypasses its PyAV decoder.
+            import soundfile
+
+            with TemporaryDirectory(prefix="erm-asr-") as tmpdir:
+                analysis_wav = Path(tmpdir) / "analysis.wav"
+                extract_audio_wav(path, analysis_wav)
+                audio, _ = soundfile.read(analysis_wav, dtype="float32")
+            segments, info = model.transcribe(audio, **options)
         words: list[Word] = []
         # The CUDA load error surfaces lazily here, on the first encode() — not
         # at model construction — so the whole iteration must stay inside _run.
