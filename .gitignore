@@ -15,6 +15,10 @@ dist/
 *.mp4
 sample-cuts-*.json
 !tests/fixtures/*.wav
+localtests/*
+
+# JetBrains
+.idea
 
 # Hugo docs site build output (docs/).
 docs/public/
